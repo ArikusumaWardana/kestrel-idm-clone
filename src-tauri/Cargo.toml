@@ -1,6 +1,6 @@
 [package]
 name = "idm-clone"
-version = "0.1.1"
+version = "0.1.2"
 description = "Local high-speed Windows download manager"
 edition = "2021"
 

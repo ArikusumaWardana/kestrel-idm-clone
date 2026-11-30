@@ -336,6 +336,19 @@ impl DownloadManager {
             EngineKind::Ytdlp => self.ytdlp.pause(id).await?,
             EngineKind::Torrent => self.torrent.pause(id).await?,
         }
+        if let Ok(updated) = meta::load_meta(&self.paths, id) {
+            let _ = self.progress_tx.send(ProgressSnapshot {
+                id: updated.id,
+                status: updated.status,
+                downloaded_bytes: updated.downloaded_bytes,
+                total_bytes: updated.total_bytes,
+                speed_bps: 0,
+                eta_seconds: None,
+                chunks: updated.chunks,
+                checksum_status: updated.checksum_status,
+                error_message: updated.error_message,
+            });
+        }
         let _ = self.state_changed_tx.send(());
         Ok(())
     }
@@ -358,6 +371,17 @@ impl DownloadManager {
                 EngineKind::Ytdlp => self.ytdlp.cancel(id, delete_partial).await?,
                 EngineKind::Torrent => self.torrent.cancel(id, delete_partial).await?,
             }
+            let _ = self.progress_tx.send(ProgressSnapshot {
+                id,
+                status: DownloadStatus::Canceled,
+                downloaded_bytes: m.downloaded_bytes,
+                total_bytes: m.total_bytes,
+                speed_bps: 0,
+                eta_seconds: None,
+                chunks: m.chunks,
+                checksum_status: m.checksum_status,
+                error_message: m.error_message,
+            });
         }
         let _ = self.state_changed_tx.send(());
         Ok(())

@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use librqbit::{
     api::TorrentIdOrHash, limits::LimitsConfig, AddTorrent, AddTorrentOptions, AddTorrentResponse,
-    ManagedTorrent, Session, SessionOptions,
+    ManagedTorrent, Session, SessionOptions, TorrentStatsState,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -55,8 +55,14 @@ impl TorrentEngine {
     }
 
     pub fn set_global_speed_limit(&self, limit_bps: Option<u64>) {
-        self.global_limit_bps
-            .store(limit_bps.unwrap_or(0), Ordering::Relaxed);
+        let bps = limit_bps.unwrap_or(0);
+        self.global_limit_bps.store(bps, Ordering::Relaxed);
+        if let Some(session) = self.session.get() {
+            let download_bps = (bps > 0)
+                .then(|| NonZeroU32::new(bps.min(u32::MAX as u64) as u32))
+                .flatten();
+            session.ratelimits.set_download_bps(download_bps);
+        }
     }
 
     pub fn subscribe_progress(&self) -> broadcast::Receiver<ProgressSnapshot> {
@@ -73,9 +79,15 @@ impl TorrentEngine {
                     fastresume: false,
                     ..Default::default()
                 };
-                Session::new_with_opts(default_dir, opts)
+                let session = Session::new_with_opts(default_dir, opts)
                     .await
-                    .map_err(|e| AppError::Other(format!("Failed to initialize torrent session: {e}")))
+                    .map_err(|e| AppError::Other(format!("Failed to initialize torrent session: {e}")))?;
+                let bps = self.global_limit_bps.load(Ordering::Relaxed);
+                let download_bps = (bps > 0)
+                    .then(|| NonZeroU32::new(bps.min(u32::MAX as u64) as u32))
+                    .flatten();
+                session.ratelimits.set_download_bps(download_bps);
+                Ok(session)
             })
             .await
             .map(Arc::clone)
@@ -297,6 +309,9 @@ impl TorrentEngine {
             let mut interval = tokio::time::interval(Duration::from_millis(350));
             let mut smoothed_speed: f64 = 0.0;
             let mut ticks = 0u64;
+            let mut last_known_downloaded = meta::load_meta(&paths, id)
+                .map(|m| m.downloaded_bytes)
+                .unwrap_or(0);
 
             loop {
                 tokio::select! {
@@ -304,26 +319,42 @@ impl TorrentEngine {
                     _ = interval.tick() => {
                         ticks += 1;
                         let stats = handle.stats();
+                        let is_initializing = matches!(stats.state, TorrentStatsState::Initializing { .. });
                         let total = if stats.total_bytes > 0 { Some(stats.total_bytes) } else { None };
-                        let downloaded = stats.progress_bytes;
-                        let raw_speed_bps = stats
-                            .live
-                            .as_ref()
-                            .map(|l| l.download_speed.as_bytes())
-                            .unwrap_or(0);
-                        if smoothed_speed <= 0.0 {
+                        let downloaded = if is_initializing {
+                            last_known_downloaded
+                        } else {
+                            last_known_downloaded = stats.progress_bytes;
+                            stats.progress_bytes
+                        };
+                        let raw_speed_bps = if is_initializing {
+                            0
+                        } else {
+                            stats
+                                .live
+                                .as_ref()
+                                .map(|l| l.download_speed.as_bytes())
+                                .unwrap_or(0)
+                        };
+                        if is_initializing {
+                            smoothed_speed = 0.0;
+                        } else if smoothed_speed <= 0.0 {
                             smoothed_speed = raw_speed_bps as f64;
                         } else {
                             smoothed_speed = smoothed_speed * 0.94 + (raw_speed_bps as f64) * 0.06;
                         }
                         let speed_bps = smoothed_speed.round() as u64;
-                        let eta_seconds = total.and_then(|t| {
-                            if speed_bps > 0 && downloaded < t {
-                                Some((t - downloaded) / speed_bps)
-                            } else {
-                                None
-                            }
-                        });
+                        let eta_seconds = if is_initializing {
+                            None
+                        } else {
+                            total.and_then(|t| {
+                                if speed_bps > 0 && downloaded < t {
+                                    Some((t - downloaded) / speed_bps)
+                                } else {
+                                    None
+                                }
+                            })
+                        };
 
                         let chunks = build_torrent_chunks(downloaded, stats.total_bytes);
 
@@ -351,7 +382,7 @@ impl TorrentEngine {
                             break;
                         }
 
-                        if stats.finished && stats.total_bytes > 0 {
+                        if !is_initializing && stats.finished && stats.total_bytes > 0 {
                             if let Ok(mut m) = meta::load_meta(&paths, id) {
                                 m.status = DownloadStatus::Completed;
                                 m.downloaded_bytes = downloaded;
@@ -375,7 +406,7 @@ impl TorrentEngine {
                             break;
                         }
 
-                        if ticks.is_multiple_of(6) {
+                        if !is_initializing && ticks.is_multiple_of(6) {
                             if let Ok(mut m) = meta::load_meta(&paths, id) {
                                 m.downloaded_bytes = downloaded;
                                 m.total_bytes = total;
@@ -387,7 +418,11 @@ impl TorrentEngine {
 
                         let _ = progress_tx.send(ProgressSnapshot {
                             id,
-                            status: DownloadStatus::Downloading,
+                            status: if is_initializing {
+                                DownloadStatus::Verifying
+                            } else {
+                                DownloadStatus::Downloading
+                            },
                             downloaded_bytes: downloaded,
                             total_bytes: total,
                             speed_bps,

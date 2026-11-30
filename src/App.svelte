@@ -83,6 +83,22 @@
         api.getSystemStatus(),
       ]);
       tasks = active;
+      const nextSnapshots: Record<string, ProgressSnapshot> = {};
+      for (const t of active) {
+        const existing = snapshots[t.id];
+        if (existing) {
+          nextSnapshots[t.id] =
+            existing.status !== t.status
+              ? {
+                  ...existing,
+                  status: t.status,
+                  speedBps: t.status === "downloading" ? existing.speedBps : 0,
+                  etaSeconds: t.status === "downloading" ? existing.etaSeconds : null,
+                }
+              : existing;
+        }
+      }
+      snapshots = nextSnapshots;
       historyList = hist;
       settings = cfg;
       systemStatus = sys;
