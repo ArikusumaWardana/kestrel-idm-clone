@@ -59,8 +59,9 @@
 
   $effect(() => {
     if (openModal) {
+      resetForm();
+      mode = "http";
       maxChunks = defaultChunks;
-      errorMsg = null;
       if (prefill) {
         mode = prefill.engine ?? "http";
         url = prefill.url ?? "";

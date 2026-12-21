@@ -4,10 +4,12 @@
   interface Props {
     message: string | null;
     kind?: "error" | "info";
+    actionLabel?: string | null;
+    onAction?: (() => void) | null;
     onDismiss: () => void;
   }
 
-  let { message, kind = "error", onDismiss }: Props = $props();
+  let { message, kind = "error", actionLabel = null, onAction = null, onDismiss }: Props = $props();
 </script>
 
 {#if message}
@@ -22,6 +24,15 @@
   >
     <Icons name={kind === "info" ? "check" : "alert"} size={15} />
     <span class="flex-1 leading-relaxed font-medium">{message}</span>
+    {#if actionLabel && onAction}
+      <button
+        type="button"
+        onclick={onAction}
+        class="shrink-0 rounded border border-current px-2 py-0.5 font-semibold hover:bg-black/10"
+      >
+        {actionLabel}
+      </button>
+    {/if}
     <button
       type="button"
       onclick={onDismiss}

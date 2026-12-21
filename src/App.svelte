@@ -45,13 +45,24 @@
   let toastKind = $state<"error" | "info">("error");
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function showToast(msg: string, kind: "error" | "info" = "error") {
+  let toastAction = $state<{ label: string; run: () => void } | null>(null);
+
+  function showToast(
+    msg: string,
+    kind: "error" | "info" = "error",
+    action: { label: string; run: () => void } | null = null
+  ) {
     toastMessage = msg;
     toastKind = kind;
+    toastAction = action;
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      toastMessage = null;
-    }, 5000);
+    toastTimer = setTimeout(
+      () => {
+        toastMessage = null;
+        toastAction = null;
+      },
+      action ? 10000 : 5000
+    );
   }
 
   let tasks = $state<DownloadTaskMeta[]>([]);
@@ -212,7 +223,15 @@
       if (snap.status === "completed") {
         const t = tasks.find((item) => item.id === snap.id);
         if (t) {
-          showToast(`Completed: ${t.filename} (saved to ${t.saveDir})`, "info");
+          const { saveDir, filename } = t;
+          showToast(`Completed: ${filename} (saved to ${saveDir})`, "info", {
+            label: "Show in folder",
+            run: () => {
+              toastMessage = null;
+              toastAction = null;
+              void runAction(() => api.openDownloadFolder(saveDir, filename));
+            },
+          });
         }
       }
     }).then((fn) => unlisteners.push(fn));
@@ -452,5 +471,14 @@
     onError={(msg) => showToast(msg)}
   />
 
-  <Toast message={toastMessage} kind={toastKind} onDismiss={() => (toastMessage = null)} />
+  <Toast
+    message={toastMessage}
+    kind={toastKind}
+    actionLabel={toastAction?.label ?? null}
+    onAction={toastAction?.run ?? null}
+    onDismiss={() => {
+      toastMessage = null;
+      toastAction = null;
+    }}
+  />
 {/if}
