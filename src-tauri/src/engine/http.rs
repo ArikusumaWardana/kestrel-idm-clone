@@ -88,6 +88,7 @@ pub struct ProbeResult {
     pub etag: Option<String>,
     pub last_modified: Option<String>,
     pub suggested_filename: Option<String>,
+    pub content_type: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -200,14 +201,24 @@ impl HttpEngine {
             tokio::time::timeout(Duration::from_secs(3), probe_url(&self.client, &req.url, &headers))
                 .await
         {
-            if let Some(name) = probe.suggested_filename {
-                return Some(sanitize_filename(&name));
+            let ct = probe.content_type.as_deref().or(req.mime.as_deref());
+            let has_useful_ext = ct.and_then(extension_from_content_type).is_some()
+                || has_extension(&filename_from_url_raw(&req.url).unwrap_or_default());
+            if probe.suggested_filename.is_some() || has_useful_ext {
+                return Some(resolve_final_filename(
+                    None,
+                    probe.suggested_filename.as_deref(),
+                    ct,
+                    &req.url,
+                ));
             }
         }
 
-        let from_url = filename_from_url(&req.url);
-        if Path::new(&from_url).extension().is_some() {
-            Some(sanitize_filename(&from_url))
+        let ct = req.mime.as_deref();
+        let has_useful_ext = ct.and_then(extension_from_content_type).is_some()
+            || has_extension(&filename_from_url_raw(&req.url).unwrap_or_default());
+        if has_useful_ext {
+            Some(resolve_final_filename(None, None, ct, &req.url))
         } else {
             None
         }
@@ -237,9 +248,11 @@ impl HttpEngine {
         )?;
 
         let probe = probe_url(&self.client, &req.url, &headers).await?;
+        let effective_ct = probe.content_type.as_deref().or(req.mime.as_deref());
         let filename = resolve_final_filename(
             req.filename.as_deref(),
             probe.suggested_filename.as_deref(),
+            effective_ct,
             &req.url,
         );
         let save_dir = req
@@ -1107,6 +1120,7 @@ pub async fn probe_url(
                 .and_then(|v| v.to_str().ok())
                 .map(String::from);
             let suggested_filename = parse_content_disposition(hdrs);
+            let content_type = parse_content_type(hdrs);
 
             if total_bytes.is_some() || supports_range {
                 return Ok(ProbeResult {
@@ -1115,6 +1129,7 @@ pub async fn probe_url(
                     etag,
                     last_modified,
                     suggested_filename,
+                    content_type,
                 });
             }
         }
@@ -1149,6 +1164,7 @@ pub async fn probe_url(
         .and_then(|v| v.to_str().ok())
         .map(String::from);
     let suggested_filename = parse_content_disposition(hdrs);
+    let content_type = parse_content_type(hdrs);
 
     Ok(ProbeResult {
         total_bytes,
@@ -1156,6 +1172,7 @@ pub async fn probe_url(
         etag,
         last_modified,
         suggested_filename,
+        content_type,
     })
 }
 
@@ -1279,19 +1296,106 @@ fn build_request_headers(
     Ok(map)
 }
 
-fn resolve_final_filename(custom: Option<&str>, detected: Option<&str>, url: &str) -> String {
-    let detected_name = detected
-        .filter(|s| !s.trim().is_empty())
-        .map(sanitize_filename)
-        .unwrap_or_else(|| sanitize_filename(&filename_from_url(url)));
+fn parse_content_type(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(CONTENT_TYPE)?.to_str().ok()?;
+    let mime = raw.split(';').next()?.trim().to_ascii_lowercase();
+    if mime.is_empty() {
+        None
+    } else {
+        Some(mime)
+    }
+}
+
+fn extension_from_content_type(ct: &str) -> Option<&'static str> {
+    let mime = ct.split(';').next()?.trim().to_ascii_lowercase();
+    match mime.as_str() {
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/png" => Some("png"),
+        "image/webp" => Some("webp"),
+        "image/gif" => Some("gif"),
+        "image/avif" => Some("avif"),
+        "image/svg+xml" => Some("svg"),
+        "image/bmp" => Some("bmp"),
+        "image/x-icon" | "image/vnd.microsoft.icon" => Some("ico"),
+        "image/tiff" => Some("tiff"),
+        "application/pdf" => Some("pdf"),
+        "application/zip" | "application/x-zip-compressed" => Some("zip"),
+        "application/x-7z-compressed" => Some("7z"),
+        "application/x-rar-compressed" | "application/vnd.rar" => Some("rar"),
+        "application/gzip" | "application/x-gzip" => Some("gz"),
+        "application/x-tar" => Some("tar"),
+        "application/x-xz" => Some("xz"),
+        "application/json" => Some("json"),
+        "application/xml" | "text/xml" => Some("xml"),
+        "text/plain" => Some("txt"),
+        "text/csv" => Some("csv"),
+        "video/mp4" => Some("mp4"),
+        "video/webm" => Some("webm"),
+        "video/x-matroska" => Some("mkv"),
+        "video/quicktime" => Some("mov"),
+        "video/x-msvideo" => Some("avi"),
+        "audio/mpeg" => Some("mp3"),
+        "audio/mp4" | "audio/x-m4a" => Some("m4a"),
+        "audio/ogg" => Some("ogg"),
+        "audio/wav" | "audio/x-wav" => Some("wav"),
+        "audio/flac" => Some("flac"),
+        "application/msword" => Some("doc"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("docx"),
+        "application/vnd.ms-excel" => Some("xls"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("xlsx"),
+        "application/vnd.ms-powerpoint" => Some("ppt"),
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => Some("pptx"),
+        "application/vnd.microsoft.portable-executable" | "application/x-msdownload" => {
+            Some("exe")
+        }
+        "application/x-msi" => Some("msi"),
+        "application/vnd.android.package-archive" => Some("apk"),
+        "application/x-iso9660-image" => Some("iso"),
+        _ => None,
+    }
+}
+
+fn has_extension(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| !e.is_empty())
+}
+
+fn append_ext_if_missing(name: &str, ext: Option<&str>) -> String {
+    if has_extension(name) {
+        return name.to_string();
+    }
+    match ext {
+        Some(e) if !e.is_empty() => format!("{name}.{e}"),
+        _ => name.to_string(),
+    }
+}
+
+fn resolve_final_filename(
+    custom: Option<&str>,
+    detected: Option<&str>,
+    content_type: Option<&str>,
+    url: &str,
+) -> String {
+    let ct_ext = content_type.and_then(extension_from_content_type);
+    let detected_name = match detected.filter(|s| !s.trim().is_empty()) {
+        Some(d) => append_ext_if_missing(&sanitize_filename(d), ct_ext),
+        None => {
+            let base = filename_from_url_raw(url)
+                .map(|s| sanitize_filename(&s))
+                .unwrap_or_else(|| "download".to_string());
+            if has_extension(&base) {
+                base
+            } else {
+                format!("{base}.{}", ct_ext.unwrap_or("bin"))
+            }
+        }
+    };
 
     if let Some(custom_raw) = custom.filter(|s| !s.trim().is_empty()) {
         let custom_clean = sanitize_filename(custom_raw);
-        let custom_has_ext = Path::new(&custom_clean)
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| !e.is_empty());
-        if !custom_has_ext {
+        if !has_extension(&custom_clean) {
             if let Some(ext) = Path::new(&detected_name)
                 .extension()
                 .and_then(|e| e.to_str())
@@ -1306,17 +1410,16 @@ fn resolve_final_filename(custom: Option<&str>, detected: Option<&str>, url: &st
     detected_name
 }
 
-fn filename_from_url(raw_url: &str) -> String {
-    if let Ok(parsed) = Url::parse(raw_url) {
-        if let Some(mut segs) = parsed.path_segments() {
-            if let Some(last) = segs.next_back() {
-                if !last.is_empty() {
-                    return last.to_string();
-                }
-            }
-        }
+fn filename_from_url_raw(raw_url: &str) -> Option<String> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let mut segs = parsed.path_segments()?;
+    let last = segs.next_back()?;
+    let trimmed = last.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
     }
-    "download.bin".to_string()
 }
 
 fn sanitize_filename(name: &str) -> String {
@@ -1488,6 +1591,7 @@ mod tests {
                     user_agent: None,
                     referer: None,
                     headers: None,
+                    mime: None,
                     max_chunks: Some(4),
                     speed_limit_bps: Some(256 * 1024),
                     sequential_preview: None,
@@ -1563,6 +1667,7 @@ mod tests {
                     user_agent: None,
                     referer: None,
                     headers: None,
+                    mime: None,
                     max_chunks: None,
                     speed_limit_bps: None,
                     sequential_preview: None,
@@ -1588,6 +1693,7 @@ mod tests {
             resolve_final_filename(
                 Some("tes-tes"),
                 Some("Silent Partner - Dog Park.mp3"),
+                None,
                 "https://example.com/audio?id=123",
             ),
             "tes-tes.mp3"
@@ -1596,10 +1702,95 @@ mod tests {
             resolve_final_filename(
                 Some("custom.wav"),
                 Some("Silent Partner - Dog Park.mp3"),
+                None,
                 "https://example.com/audio?id=123",
             ),
             "custom.wav"
         );
+    }
+
+    #[test]
+    fn infers_extension_from_content_type_when_url_has_no_extension() {
+        assert_eq!(
+            resolve_final_filename(
+                None,
+                None,
+                Some("image/jpeg"),
+                "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTest&s=10",
+            ),
+            "images.jpg"
+        );
+        assert_eq!(
+            resolve_final_filename(
+                None,
+                None,
+                Some("application/pdf; charset=binary"),
+                "https://example.com/?id=123",
+            ),
+            "download.pdf"
+        );
+        assert_eq!(
+            resolve_final_filename(
+                None,
+                None,
+                Some("application/octet-stream"),
+                "https://example.com/?id=123",
+            ),
+            "download.bin"
+        );
+    }
+
+    #[tokio::test]
+    async fn suggest_filename_uses_content_type_for_extensionless_urls() {
+        let app = Router::new().route(
+            "/images",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/webp"), (header::CONTENT_LENGTH, "4")],
+                    "RIFF",
+                )
+            })
+            .head(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/webp"), (header::CONTENT_LENGTH, "4")],
+                    "",
+                )
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let dir = tempdir().unwrap();
+        let paths = StoragePaths::from_base(dir.path().join("state")).unwrap();
+        let engine = HttpEngine::new(paths, None).unwrap();
+
+        let suggested = engine
+            .suggest_filename(&CreateDownloadRequest {
+                url: format!("http://{addr}/images?q=tbn:abc&s=10"),
+                filename: None,
+                save_dir: None,
+                engine: None,
+                cookies: None,
+                user_agent: None,
+                referer: None,
+                headers: None,
+                mime: None,
+                max_chunks: None,
+                speed_limit_bps: None,
+                sequential_preview: None,
+                expected_checksum: None,
+                checksum_algorithm: None,
+                auto_extract: None,
+                delete_archive_after_extract: None,
+                ytdlp_format_id: None,
+                torrent_selected_files: None,
+            })
+            .await;
+
+        assert_eq!(suggested.as_deref(), Some("images.webp"));
     }
 
     #[test]

@@ -131,6 +131,8 @@ pub struct CreateDownloadRequest {
     pub user_agent: Option<String>,
     pub referer: Option<String>,
     pub headers: Option<HashMap<String, String>>,
+    #[serde(default)]
+    pub mime: Option<String>,
     pub max_chunks: Option<usize>,
     pub speed_limit_bps: Option<u64>,
     pub sequential_preview: Option<bool>,

@@ -174,6 +174,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
   const payload = {
     url,
     filename: item.filename ? item.filename.split(/[/\\]/).pop() : null,
+    mime: item.mime || null,
     cookies,
     userAgent: navigator.userAgent,
     referer: item.referrer || null,

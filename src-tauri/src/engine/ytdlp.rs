@@ -428,6 +428,28 @@ impl DownloaderEngine for YtdlpEngine {
     }
 }
 
+fn ytdlp_format_args(format_id: Option<&str>) -> Vec<String> {
+    let Some(fmt) = format_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    if let Some(audio_fmt) = fmt.strip_prefix("audio:") {
+        let target = match audio_fmt {
+            "mp3" | "m4a" | "flac" | "wav" | "opus" | "aac" | "vorbis" => audio_fmt,
+            _ => "mp3",
+        };
+        return vec![
+            "-f".to_string(),
+            "bestaudio/best".to_string(),
+            "-x".to_string(),
+            "--audio-format".to_string(),
+            target.to_string(),
+            "--audio-quality".to_string(),
+            "0".to_string(),
+        ];
+    }
+    vec!["-f".to_string(), fmt.to_string()]
+}
+
 async fn run_ytdlp_process(
     bin: PathBuf,
     task: &DownloadTaskMeta,
@@ -456,8 +478,8 @@ async fn run_ytdlp_process(
     if let Some(ffmpeg) = sidecars::resolve_sidecar("ffmpeg") {
         cmd.arg("--ffmpeg-location").arg(&ffmpeg);
     }
-    if let Some(fmt) = task.ytdlp_format_id.as_deref().filter(|s| !s.is_empty()) {
-        cmd.arg("-f").arg(fmt);
+    for arg in ytdlp_format_args(task.ytdlp_format_id.as_deref()) {
+        cmd.arg(arg);
     }
     let effective_limit = match (task.speed_limit_bps.filter(|&v| v > 0), global_limit_bps.filter(|&v| v > 0)) {
         (Some(t), Some(g)) => Some(t.min(g)),

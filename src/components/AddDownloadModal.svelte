@@ -46,7 +46,7 @@
   let errorMsg = $state<string | null>(null);
 
   let videoInfo = $state<YtdlpMediaInfo | null>(null);
-  let selectedFormatId = $state("");
+  let selectedFormatId = $state("bestvideo+bestaudio/best");
 
   let torrentInfo = $state<TorrentInspectInfo | null>(null);
   let selectedFileIndices = $state<number[]>([]);
@@ -90,7 +90,7 @@
     autoExtract = false;
     deleteArchiveAfterExtract = false;
     videoInfo = null;
-    selectedFormatId = "";
+    selectedFormatId = "bestvideo+bestaudio/best";
     torrentInfo = null;
     selectedFileIndices = [];
     errorMsg = null;
@@ -130,7 +130,9 @@
       if (!filename.trim() && info.title) {
         filename = info.title;
       }
-      selectedFormatId = "bestvideo+bestaudio/best";
+      if (!selectedFormatId) {
+        selectedFormatId = "bestvideo+bestaudio/best";
+      }
     } catch (err) {
       const msg = formatErr(err);
       errorMsg = msg;
@@ -359,11 +361,13 @@
           </div>
         </div>
 
-        {#if mode === "ytdlp" && videoInfo}
+        {#if mode === "ytdlp"}
           <div class="rounded border border-[var(--border-color)] bg-[var(--bg-subtle)]/50 p-2.5">
-            <div class="font-medium text-[var(--text-primary)]">{videoInfo.title}</div>
-            <label for="ytdlp-format" class="mt-2 mb-1 block text-[var(--text-muted)]">
-              Quality / Format ({videoInfo.formats.length} available)
+            {#if videoInfo}
+              <div class="mb-2 font-medium text-[var(--text-primary)]">{videoInfo.title}</div>
+            {/if}
+            <label for="ytdlp-format" class="mb-1 block text-[var(--text-muted)]">
+              Quality / Format {videoInfo ? `(${videoInfo.formats.length} available)` : "(preset or Fetch formats for streams)"}
             </label>
             <select
               id="ytdlp-format"
@@ -375,16 +379,24 @@
                 <option value="bestvideo[height<=1080]+bestaudio/best[height<=1080]">1080p (Video + Audio, auto merge)</option>
                 <option value="bestvideo[height<=720]+bestaudio/best[height<=720]">720p (Video + Audio, auto merge)</option>
                 <option value="bestvideo[height<=480]+bestaudio/best[height<=480]">480p (Video + Audio, auto merge)</option>
-                <option value="bestaudio/best">Audio only (Best)</option>
               </optgroup>
-              <optgroup label="Individual streams">
-                {#each videoInfo.formats as fmt}
-                  {@const streamTag = fmt.hasVideo && fmt.hasAudio ? "video+audio" : fmt.hasVideo ? "video only" : "audio only"}
-                  <option value={fmt.formatId}>
-                    {fmt.resolution} ({fmt.ext}, {streamTag}) {fmt.filesize ? formatBytes(fmt.filesize) : ""} {fmt.note}
-                  </option>
-                {/each}
+              <optgroup label="Audio Only (extract via ffmpeg)">
+                <option value="audio:mp3">Audio only — MP3 (Best quality)</option>
+                <option value="audio:m4a">Audio only — M4A / AAC</option>
+                <option value="audio:flac">Audio only — FLAC (Lossless)</option>
+                <option value="audio:wav">Audio only — WAV</option>
+                <option value="bestaudio/best">Audio only — Original best stream</option>
               </optgroup>
+              {#if videoInfo && videoInfo.formats.length > 0}
+                <optgroup label="Individual streams">
+                  {#each videoInfo.formats as fmt}
+                    {@const streamTag = fmt.hasVideo && fmt.hasAudio ? "video+audio" : fmt.hasVideo ? "video only" : "audio only"}
+                    <option value={fmt.formatId}>
+                      {fmt.resolution} ({fmt.ext}, {streamTag}) {fmt.filesize ? formatBytes(fmt.filesize) : ""} {fmt.note}
+                    </option>
+                  {/each}
+                </optgroup>
+              {/if}
             </select>
           </div>
         {/if}
