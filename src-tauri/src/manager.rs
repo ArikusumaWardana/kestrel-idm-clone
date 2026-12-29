@@ -43,6 +43,10 @@ impl DownloadManager {
 
         let http = Arc::new(HttpEngine::new(paths.clone(), global_limit)?);
         let ytdlp = Arc::new(YtdlpEngine::new(paths.clone(), global_limit));
+        ytdlp.set_cookie_options(
+            loaded_settings.ytdlp_cookies_browser.clone(),
+            loaded_settings.ytdlp_cookies_file.clone(),
+        );
         let torrent = Arc::new(TorrentEngine::new(
             paths.clone(),
             loaded_settings.default_download_dir.clone(),
@@ -483,6 +487,10 @@ impl DownloadManager {
             let mut guard = self.settings.write().await;
             *guard = new_settings.clone();
         }
+        self.ytdlp.set_cookie_options(
+            new_settings.ytdlp_cookies_browser.clone(),
+            new_settings.ytdlp_cookies_file.clone(),
+        );
         self.recompute_effective_speed_limit().await;
         Ok(new_settings)
     }

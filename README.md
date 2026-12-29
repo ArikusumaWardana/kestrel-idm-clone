@@ -9,7 +9,7 @@ A fast, local-first download manager for Windows 10/11 built with **Rust + Tauri
 ## Features
 
 - **Multi-Connection HTTP/HTTPS Engine**: Pre-allocated zero-merge file writing (`seek_write`), dynamic chunk splitting with work-stealing, and pause/resume persistence.
-- **Media & Torrent Support**: Video/audio downloads via `yt-dlp` + `ffmpeg`, and magnet/torrent downloads via `librqbit`.
+- **Media & Torrent Support**: Video/audio downloads via `yt-dlp` + `ffmpeg` (including audio-only extraction to MP3, M4A, FLAC, and WAV), and magnet/torrent downloads via `librqbit`.
 - **Browser Integration (`Kestrel Bridge`)**: Intercepts downloads in Brave/Chromium, prompts for confirmation and save location, forwards cookies/headers, and refreshes expired links automatically.
 - **Automation & Post-Processing**: Smart folder routing (regex/extension/domain), SHA-256/MD5 checksum verification, archive extraction (`7z`), bandwidth limiter, and process-aware auto-throttle.
 - **Low Overhead**: Destroys the WebView on window close while staying active in the Windows System Tray, with optional minimized autostart.
@@ -19,8 +19,13 @@ A fast, local-first download manager for Windows 10/11 built with **Rust + Tauri
 
 ## Installation (Windows)
 
-1. Download `Kestrel_0.2.0_x64-setup.exe` from the **Releases** page.
+1. Download `Kestrel_0.2.1_x64-setup.exe` from the **Releases** page.
 2. Run the installer. If Windows SmartScreen warns about an unrecognized publisher, click **More info** then **Run anyway**.
+
+### YouTube Download Requirements (`yt-dlp`)
+
+- **JavaScript Runtime (Required for YouTube)**: `yt-dlp` requires a JS runtime (**[Node.js](https://nodejs.org/)** or **[Deno](https://deno.com/)**) installed on your system to solve YouTube's JS challenges (otherwise YouTube downloads may fail with `HTTP Error 403: Forbidden`). Kestrel automatically detects `deno`, `node`, or `bun` in `PATH` (and `C:\Program Files\nodejs\node.exe`).
+- **Bot-Check / Sign-In Prompt**: If YouTube displays *"Sign in to confirm you're not a bot"*, open **Settings → YouTube / yt-dlp Authentication** in Kestrel and choose your signed-in browser or provide an exported `cookies.txt` file.
 
 ### Browser Extension Setup (Optional)
 
@@ -64,7 +69,7 @@ npm run tauri build
 ```
 
 The NSIS installer will be generated at:
-`src-tauri/target/release/bundle/nsis/Kestrel_0.2.0_x64-setup.exe`
+`src-tauri/target/release/bundle/nsis/Kestrel_0.2.1_x64-setup.exe`
 
 ### 4. Checks & Tests
 

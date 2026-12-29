@@ -62,6 +62,8 @@ struct ActiveYtdlpJob {
 pub struct YtdlpEngine {
     paths: StoragePaths,
     global_limit_bps: Arc<AtomicU64>,
+    cookies_browser: Arc<std::sync::RwLock<Option<String>>>,
+    cookies_file: Arc<std::sync::RwLock<Option<String>>>,
     jobs: Arc<RwLock<HashMap<Uuid, Arc<Mutex<ActiveYtdlpJob>>>>>,
     progress_tx: broadcast::Sender<ProgressSnapshot>,
 }
@@ -72,9 +74,26 @@ impl YtdlpEngine {
         Self {
             paths,
             global_limit_bps: Arc::new(AtomicU64::new(global_limit_bps.unwrap_or(0))),
+            cookies_browser: Arc::new(std::sync::RwLock::new(None)),
+            cookies_file: Arc::new(std::sync::RwLock::new(None)),
             jobs: Arc::new(RwLock::new(HashMap::new())),
             progress_tx,
         }
+    }
+
+    pub fn set_cookie_options(&self, browser: Option<String>, file: Option<String>) {
+        if let Ok(mut b) = self.cookies_browser.write() {
+            *b = browser.filter(|s| !s.trim().is_empty());
+        }
+        if let Ok(mut f) = self.cookies_file.write() {
+            *f = file.filter(|s| !s.trim().is_empty());
+        }
+    }
+
+    fn current_cookie_args(&self) -> Vec<String> {
+        let browser = self.cookies_browser.read().ok().and_then(|g| g.clone());
+        let file = self.cookies_file.read().ok().and_then(|g| g.clone());
+        ytdlp_cookie_args(browser.as_deref(), file.as_deref())
     }
 
     pub fn set_global_speed_limit(&self, limit_bps: Option<u64>) {
@@ -93,6 +112,12 @@ impl YtdlpEngine {
         })?;
 
         let mut cmd = Command::new(bin);
+        for arg in ytdlp_js_runtime_args() {
+            cmd.arg(arg);
+        }
+        for arg in self.current_cookie_args() {
+            cmd.arg(arg);
+        }
         cmd.args(["-J", "--no-playlist", "--no-warnings", url])
             .creation_flags(CREATE_NO_WINDOW)
             .stdout(Stdio::piped())
@@ -247,6 +272,7 @@ impl YtdlpEngine {
         let jobs_map = self.jobs.clone();
         let progress_tx = self.progress_tx.clone();
         let global_limit = self.global_limit_bps.load(Ordering::Relaxed);
+        let cookie_args = self.current_cookie_args();
 
         let join_handle = tokio::spawn(async move {
             let agg_token = token.child_token();
@@ -265,6 +291,7 @@ impl YtdlpEngine {
                 bin,
                 &task,
                 if global_limit > 0 { Some(global_limit) } else { None },
+                &cookie_args,
                 &downloaded_atomic,
                 &total_atomic,
                 &speed_atomic,
@@ -428,6 +455,39 @@ impl DownloaderEngine for YtdlpEngine {
     }
 }
 
+fn ytdlp_js_runtime_args() -> Vec<String> {
+    if sidecars::resolve_sidecar("deno").is_some() {
+        return vec!["--js-runtimes".to_string(), "deno".to_string()];
+    }
+    if let Some(node_path) = sidecars::resolve_sidecar("node") {
+        return vec![
+            "--js-runtimes".to_string(),
+            format!("node:{}", node_path.to_string_lossy()),
+        ];
+    }
+    let default_node = PathBuf::from(r"C:\Program Files\nodejs\node.exe");
+    if default_node.is_file() {
+        return vec![
+            "--js-runtimes".to_string(),
+            format!("node:{}", default_node.to_string_lossy()),
+        ];
+    }
+    if sidecars::resolve_sidecar("bun").is_some() {
+        return vec!["--js-runtimes".to_string(), "bun".to_string()];
+    }
+    Vec::new()
+}
+
+fn ytdlp_cookie_args(browser: Option<&str>, file: Option<&str>) -> Vec<String> {
+    if let Some(f) = file.map(str::trim).filter(|s| !s.is_empty()) {
+        return vec!["--cookies".to_string(), f.to_string()];
+    }
+    if let Some(b) = browser.map(str::trim).filter(|s| !s.is_empty()) {
+        return vec!["--cookies-from-browser".to_string(), b.to_string()];
+    }
+    Vec::new()
+}
+
 fn ytdlp_format_args(format_id: Option<&str>) -> Vec<String> {
     let Some(fmt) = format_id.map(str::trim).filter(|s| !s.is_empty()) else {
         return Vec::new();
@@ -454,6 +514,7 @@ async fn run_ytdlp_process(
     bin: PathBuf,
     task: &DownloadTaskMeta,
     global_limit_bps: Option<u64>,
+    cookie_args: &[String],
     downloaded_atomic: &AtomicU64,
     total_atomic: &AtomicU64,
     speed_atomic: &AtomicU64,
@@ -463,6 +524,12 @@ async fn run_ytdlp_process(
     let template = PathBuf::from(&task.save_dir).join("%(title)s.%(ext)s");
 
     let mut cmd = Command::new(bin);
+    for arg in ytdlp_js_runtime_args() {
+        cmd.arg(arg);
+    }
+    for arg in cookie_args {
+        cmd.arg(arg);
+    }
     cmd.arg("--newline")
         .arg("--no-simulate")
         .arg("--progress")

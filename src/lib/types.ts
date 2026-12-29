@@ -121,6 +121,8 @@ export interface AppSettings {
   autoThrottleProcesses: string[];
   autoThrottleOnFullscreen: boolean;
   routingRules: RoutingRule[];
+  ytdlpCookiesBrowser?: string | null;
+  ytdlpCookiesFile?: string | null;
 }
 
 export interface YtdlpFormat {

@@ -39,6 +39,8 @@ pub fn default_settings() -> AppSettings {
         ],
         auto_throttle_on_fullscreen: true,
         routing_rules: default_routing_rules(),
+        ytdlp_cookies_browser: None,
+        ytdlp_cookies_file: None,
     }
 }
 

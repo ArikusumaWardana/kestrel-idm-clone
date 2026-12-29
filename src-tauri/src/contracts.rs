@@ -169,6 +169,10 @@ pub struct AppSettings {
     pub auto_throttle_processes: Vec<String>,
     pub auto_throttle_on_fullscreen: bool,
     pub routing_rules: Vec<RoutingRule>,
+    #[serde(default)]
+    pub ytdlp_cookies_browser: Option<String>,
+    #[serde(default)]
+    pub ytdlp_cookies_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -55,6 +55,18 @@
     }
   }
 
+  async function pickCookiesFile() {
+    if (!draft) return;
+    const picked = await open({
+      multiple: false,
+      title: "Select yt-dlp cookies.txt file",
+      filters: [{ name: "Cookies file", extensions: ["txt"] }],
+    });
+    if (typeof picked === "string") {
+      draft.ytdlpCookiesFile = picked;
+    }
+  }
+
   function addRule() {
     if (!draft) return;
     if (!newRuleName.trim() || !newRuleDir.trim()) {
@@ -332,6 +344,71 @@
             >
               Add rule
             </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] p-4">
+      <h2 class="text-sm font-semibold">YouTube / yt-dlp Authentication</h2>
+      <p class="mt-0.5 text-[11px] text-[var(--text-muted)]">
+        If YouTube asks to &ldquo;Sign in to confirm you&rsquo;re not a bot&rdquo;, select the browser you&rsquo;re signed into or provide an exported <code class="font-mono">cookies.txt</code> file.
+      </p>
+      <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label for="set-ytdlp-browser" class="mb-1 block font-medium text-[var(--text-muted)]">
+            Cookies from browser
+          </label>
+          <select
+            id="set-ytdlp-browser"
+            value={draft.ytdlpCookiesBrowser ?? ""}
+            onchange={(e) => {
+              if (draft) draft.ytdlpCookiesBrowser = e.currentTarget.value || null;
+            }}
+            class="h-9 w-full rounded border border-[var(--border-color)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
+          >
+            <option value="">None (disabled)</option>
+            <option value="brave">Brave</option>
+            <option value="chrome">Google Chrome</option>
+            <option value="edge">Microsoft Edge</option>
+            <option value="firefox">Firefox</option>
+            <option value="opera">Opera</option>
+            <option value="vivaldi">Vivaldi</option>
+          </select>
+        </div>
+        <div>
+          <label for="set-ytdlp-cookies-file" class="mb-1 block font-medium text-[var(--text-muted)]">
+            Or cookies.txt file (overrides browser)
+          </label>
+          <div class="flex gap-1.5">
+            <input
+              id="set-ytdlp-cookies-file"
+              type="text"
+              placeholder="Optional path to cookies.txt"
+              value={draft.ytdlpCookiesFile ?? ""}
+              oninput={(e) => {
+                if (draft) draft.ytdlpCookiesFile = e.currentTarget.value.trim() || null;
+              }}
+              class="h-9 flex-1 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 text-xs"
+            />
+            <button
+              type="button"
+              onclick={pickCookiesFile}
+              class="h-9 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 hover:bg-[var(--bg-hover)]"
+            >
+              Browse
+            </button>
+            {#if draft.ytdlpCookiesFile}
+              <button
+                type="button"
+                onclick={() => {
+                  if (draft) draft.ytdlpCookiesFile = null;
+                }}
+                class="h-9 rounded border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 hover:bg-[var(--bg-hover)]"
+              >
+                Clear
+              </button>
+            {/if}
           </div>
         </div>
       </div>
